@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+  <title>טיימס גדנע — לוח בקרה</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<div class="topnav">
+  <div class="logo">🗓️ טיימס גדנע</div>
+  <div style="display:flex;align-items:center;gap:10px;">
+    <span class="user-info" id="navUserName"></span>
+    <button class="btn btn-secondary btn-sm" onclick="logout()">יציאה</button>
+  </div>
+</div>
+
+<div class="page">
+
+  <!-- Welcome card -->
+  <div class="card" style="background:linear-gradient(135deg,rgba(79,110,247,0.15),rgba(124,58,237,0.15));border-color:rgba(79,110,247,0.3)">
+    <div style="font-size:13px;color:var(--text2)">שלום,</div>
+    <div style="font-size:20px;font-weight:800;margin:4px 0" id="welcomeName">...</div>
+    <div id="welcomeBadge"></div>
+    <div style="font-size:13px;color:var(--text2);margin-top:8px" id="welcomeDate"></div>
+  </div>
+
+  <!-- Quick actions (admin only) -->
+  <div id="adminActions" style="display:none">
+    <div class="section-header">
+      <div class="section-title">פעולות מהירות</div>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px">
+      <button class="btn btn-primary" onclick="location.href='pages/schedule.html'">
+        📅 לוח לוז
+      </button>
+      <button class="btn btn-secondary" onclick="location.href='pages/users.html'">
+        👥 משתמשים
+      </button>
+      <button class="btn btn-secondary" onclick="location.href='pages/constraints.html'">
+        🚫 אילוצים
+      </button>
+      <button class="btn btn-secondary" onclick="openNewEvent()">
+        ➕ זימון חדש
+      </button>
+    </div>
+  </div>
+
+  <!-- Role user actions -->
+  <div id="roleActions" style="display:none">
+    <div class="section-header">
+      <div class="section-title">הפעולות שלי</div>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px">
+      <button class="btn btn-primary" onclick="location.href='pages/schedule.html'">
+        📅 הלוז שלי
+      </button>
+      <button class="btn btn-secondary" onclick="location.href='pages/constraints.html'">
+        🚫 האילוצים שלי
+      </button>
+    </div>
+  </div>
+
+  <!-- Upcoming events -->
+  <div class="section-header">
+    <div class="section-title">אירועים קרובים</div>
+    <button class="btn btn-secondary btn-sm" onclick="location.href='pages/schedule.html'">הכל</button>
+  </div>
+  <div id="upcomingEvents">
+    <div class="empty-state">
+      <div class="icon">📭</div>
+      <p>טוען אירועים...</p>
+    </div>
+  </div>
+
+</div>
+
+<!-- Bottom nav -->
+<nav class="bottom-nav">
+  <a href="dashboard.html" class="active">
+    <span class="icon">🏠</span><span>בית</span>
+  </a>
+  <a href="pages/schedule.html">
+    <span class="icon">📅</span><span>לוז</span>
+  </a>
+  <a href="pages/constraints.html">
+    <span class="icon">🚫</span><span>אילוצים</span>
+  </a>
+  <a href="pages/users.html" id="usersNavLink">
+    <span class="icon">👥</span><span>משתמשים</span>
+  </a>
+</nav>
+
+<!-- New Event Modal -->
+<div class="modal-overlay" id="newEventModal">
+  <div class="modal">
+    <div class="modal-handle"></div>
+    <div class="modal-title">➕ זימון חדש</div>
+
+    <div class="form-group">
+      <label>נושא הדיון</label>
+      <input type="text" id="evTitle" placeholder="לדוגמה: דיון בנושא XY">
+    </div>
+    <div class="form-group">
+      <label>תאריך</label>
+      <input type="date" id="evDate">
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+      <div class="form-group">
+        <label>שעת התחלה</label>
+        <input type="time" id="evStart">
+      </div>
+      <div class="form-group">
+        <label>שעת סיום</label>
+        <input type="time" id="evEnd">
+      </div>
+    </div>
+    <div class="form-group">
+      <label>מקום</label>
+      <input type="text" id="evLocation" placeholder="לדוגמה: חדר ישיבות א'">
+    </div>
+    <div class="form-group">
+      <label>משתתפים</label>
+      <div id="participantChips" class="chips-container"></div>
+    </div>
+    <div class="conflict-warning" id="conflictWarning">
+      ⚠️ אחד או יותר מהמשתתפים הגישו אילוץ לשעה זו!
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px">
+      <button class="btn btn-secondary" onclick="closeModal('newEventModal')">ביטול</button>
+      <button class="btn btn-primary" onclick="saveEvent()">שמור וזמן</button>
+    </div>
+  </div>
+</div>
+
+<div id="toastEl" class="toast"></div>
+
+<script type="module">
+import { auth } from './js/firebase-config.js';
+import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
+import {
+  getFirestore, doc, getDoc, collection, query,
+  where, getDocs, orderBy, addDoc, Timestamp
+} from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+
+const db = getFirestore();
+let currentUser = null;
+let allUsers = [];
+
+// Hebrew days
+const HE_DAYS = ['ראשון','שני','שלישי','רביעי','חמישי','שישי','שבת'];
+const HE_MONTHS = ['ינואר','פברואר','מרץ','אפריל','מאי','יוני','יולי','אוגוסט','ספטמבר','אוקטובר','נובמבר','דצמבר'];
+
+onAuthStateChanged(auth, async (user) => {
+  if (!user) { window.location.href = 'index.html'; return; }
+  const snap = await getDoc(doc(db, 'users', user.uid));
+  if (!snap.exists()) { await signOut(auth); window.location.href = 'index.html'; return; }
+  currentUser = { uid: user.uid, ...snap.data() };
+  initUI();
+});
+
+function initUI() {
+  const u = currentUser;
+  document.getElementById('navUserName').textContent = u.name;
+  document.getElementById('welcomeName').textContent = u.name;
+
+  const roleMap = { admin: { label: 'מנהל מערכת', cls: 'badge-admin' }, role: { label: u.roleName || 'בעל תפקיד', cls: 'badge-role' }, guest: { label: 'אורח', cls: 'badge-guest' } };
+  const r = roleMap[u.role] || roleMap.guest;
+  document.getElementById('welcomeBadge').innerHTML = `<span class="badge ${r.cls}">${r.label}</span>`;
+
+  const now = new Date();
+  document.getElementById('welcomeDate').textContent = `יום ${HE_DAYS[now.getDay()]}, ${now.getDate()} ב${HE_MONTHS[now.getMonth()]} ${now.getFullYear()}`;
+
+  if (u.role === 'admin') { document.getElementById('adminActions').style.display = ''; }
+  else {
+    document.getElementById('roleActions').style.display = '';
+    document.getElementById('usersNavLink').style.display = 'none';
+  }
+
+  loadUpcoming();
+}
+
+async function loadUpcoming() {
+  const container = document.getElementById('upcomingEvents');
+  const now = new Date();
+  const q = query(collection(db, 'events'), where('date', '>=', now.toISOString().split('T')[0]), orderBy('date'), orderBy('startTime'));
+  const snap = await getDocs(q);
+  const events = [];
+  snap.forEach(d => events.push({ id: d.id, ...d.data() }));
+
+  // filter by user if not admin
+  const filtered = currentUser.role === 'admin' ? events :
+    events.filter(e => e.participants && e.participants.includes(currentUser.uid));
+
+  if (filtered.length === 0) {
+    container.innerHTML = `<div class="empty-state"><div class="icon">✅</div><p>אין אירועים קרובים</p></div>`;
+    return;
+  }
+
+  container.innerHTML = filtered.slice(0, 5).map(e => `
+    <div class="schedule-event" style="background:var(--bg2);border:1px solid var(--border);border-radius:var(--radius);margin-bottom:10px;padding:14px 16px">
+      <div class="event-dot"></div>
+      <div style="flex:1">
+        <div class="event-title">${e.title}</div>
+        <div class="event-meta">📅 ${formatDate(e.date)} | ⏰ ${e.startTime}–${e.endTime}${e.location ? ' | 📍 ' + e.location : ''}</div>
+      </div>
+    </div>
+  `).join('');
+}
+
+function formatDate(dateStr) {
+  const d = new Date(dateStr + 'T00:00:00');
+  return `${d.getDate()} ב${HE_MONTHS[d.getMonth()]}`;
+}
+
+// New event modal
+window.openNewEvent = async function() {
+  // load users for chips
+  const snap = await getDocs(collection(db, 'users'));
+  allUsers = [];
+  snap.forEach(d => allUsers.push({ uid: d.id, ...d.data() }));
+
+  const chips = document.getElementById('participantChips');
+  chips.innerHTML = allUsers.filter(u => u.role !== 'guest').map(u =>
+    `<div class="chip" data-uid="${u.uid}" onclick="toggleChip(this)">${u.name}</div>`
+  ).join('');
+
+  // set today
+  document.getElementById('evDate').value = new Date().toISOString().split('T')[0];
+  document.getElementById('newEventModal').classList.add('open');
+}
+
+window.toggleChip = function(el) {
+  el.classList.toggle('selected');
+  checkConflicts();
+}
+
+async function checkConflicts() {
+  const date = document.getElementById('evDate').value;
+  const start = document.getElementById('evStart').value;
+  const end = document.getElementById('evEnd').value;
+  const selected = [...document.querySelectorAll('.chip.selected')].map(c => c.dataset.uid);
+  const warn = document.getElementById('conflictWarning');
+  warn.classList.remove('show');
+  if (!date || !start || selected.length === 0) return;
+
+  // check constraints
+  const snap = await getDocs(collection(db, 'constraints'));
+  let hasConflict = false;
+  snap.forEach(d => {
+    const c = d.data();
+    if (!selected.includes(c.userId)) return;
+    if (c.type === 'once' && c.date !== date) return;
+    if (c.type === 'permanent' && c.expiryDate && c.expiryDate < date) return;
+    // check time overlap
+    if (c.startTime < end && c.endTime > start) hasConflict = true;
+  });
+  if (hasConflict) warn.classList.add('show');
+}
+
+window.saveEvent = async function() {
+  const title = document.getElementById('evTitle').value.trim();
+  const date = document.getElementById('evDate').value;
+  const startTime = document.getElementById('evStart').value;
+  const endTime = document.getElementById('evEnd').value;
+  const location = document.getElementById('evLocation').value.trim();
+  const participants = [...document.querySelectorAll('.chip.selected')].map(c => c.dataset.uid);
+
+  if (!title || !date || !startTime || !endTime) { showToast('נא למלא את כל השדות החובה', 'error'); return; }
+
+  await addDoc(collection(db, 'events'), {
+    title, date, startTime, endTime, location,
+    participants,
+    createdBy: currentUser.uid,
+    createdAt: new Date().toISOString()
+  });
+
+  // Send email invitations (placeholder - EmailJS integration)
+  showToast('הזימון נשמר בהצלחה! ✅', 'success');
+  closeModal('newEventModal');
+  loadUpcoming();
+}
+
+window.closeModal = function(id) { document.getElementById(id).classList.remove('open'); }
+window.logout = async function() { await signOut(auth); window.location.href = 'index.html'; }
+
+window.showToast = function(msg, type = 'success') {
+  const t = document.getElementById('toastEl');
+  t.textContent = msg; t.className = `toast ${type} show`;
+  setTimeout(() => t.classList.remove('show'), 3000);
+}
+
+// close modal on overlay click
+document.getElementById('newEventModal').addEventListener('click', function(e) {
+  if (e.target === this) closeModal('newEventModal');
+});
+
+document.getElementById('evDate').addEventListener('change', checkConflicts);
+document.getElementById('evStart').addEventListener('change', checkConflicts);
+document.getElementById('evEnd').addEventListener('change', checkConflicts);
+</script>
+</body>
+</html>

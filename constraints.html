@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+  <title>אילוצים</title>
+  <link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+
+<div class="topnav">
+  <button onclick="history.back()" style="background:none;border:none;color:var(--text);font-size:22px;cursor:pointer">‹</button>
+  <div class="logo">🚫 אילוצים</div>
+  <button class="btn btn-primary btn-sm" onclick="openAddConstraint()">+ הוסף</button>
+</div>
+
+<div class="page">
+
+  <div class="card" style="background:rgba(245,158,11,0.08);border-color:rgba(245,158,11,0.2);margin-bottom:20px">
+    <div style="font-size:13px;color:var(--warning)">
+      💡 אילוצים מונעים זימון בשעות בהן אינך זמין. המנהל יראה אותם בעת יצירת לוז.
+    </div>
+  </div>
+
+  <!-- Filter (admin sees all) -->
+  <div id="adminFilter" style="display:none;margin-bottom:16px">
+    <div class="form-group" style="margin:0">
+      <select id="filterUser" onchange="loadConstraints()">
+        <option value="">כל המשתמשים</option>
+      </select>
+    </div>
+  </div>
+
+  <div id="constraintsList"></div>
+
+</div>
+
+<nav class="bottom-nav">
+  <a href="../dashboard.html"><span class="icon">🏠</span><span>בית</span></a>
+  <a href="schedule.html"><span class="icon">📅</span><span>לוז</span></a>
+  <a href="constraints.html" class="active"><span class="icon">🚫</span><span>אילוצים</span></a>
+  <a href="users.html" id="usersLink"><span class="icon">👥</span><span>משתמשים</span></a>
+</nav>
+
+<!-- Add Constraint Modal -->
+<div class="modal-overlay" id="addModal">
+  <div class="modal">
+    <div class="modal-handle"></div>
+    <div class="modal-title">🚫 הגשת אילוץ</div>
+
+    <div class="form-group">
+      <label>סוג אילוץ</label>
+      <select id="cType" onchange="toggleConstraintType()">
+        <option value="once">חד פעמי</option>
+        <option value="permanent">קבוע (עם תאריך סיום)</option>
+      </select>
+    </div>
+
+    <!-- Once -->
+    <div id="onceFields">
+      <div class="form-group">
+        <label>תאריך</label>
+        <input type="date" id="cDate">
+      </div>
+    </div>
+
+    <!-- Permanent -->
+    <div id="permanentFields" style="display:none">
+      <div class="form-group">
+        <label>ימים בשבוע</label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px" id="dayCheckboxes">
+          <label style="display:flex;align-items:center;gap:4px;font-size:13px"><input type="checkbox" value="0"> ראשון</label>
+          <label style="display:flex;align-items:center;gap:4px;font-size:13px"><input type="checkbox" value="1"> שני</label>
+          <label style="display:flex;align-items:center;gap:4px;font-size:13px"><input type="checkbox" value="2"> שלישי</label>
+          <label style="display:flex;align-items:center;gap:4px;font-size:13px"><input type="checkbox" value="3"> רביעי</label>
+          <label style="display:flex;align-items:center;gap:4px;font-size:13px"><input type="checkbox" value="4"> חמישי</label>
+          <label style="display:flex;align-items:center;gap:4px;font-size:13px"><input type="checkbox" value="5"> שישי</label>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>תאריך סיום תוקף האילוץ</label>
+        <input type="date" id="cExpiry">
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+      <div class="form-group">
+        <label>שעת התחלה</label>
+        <input type="time" id="cStart">
+      </div>
+      <div class="form-group">
+        <label>שעת סיום</label>
+        <input type="time" id="cEnd">
+      </div>
+    </div>
+
+    <div class="form-group">
+      <label>סיבה (אופציונלי)</label>
+      <input type="text" id="cReason" placeholder="לדוגמה: אימון, פגישה רפואית...">
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+      <button class="btn btn-secondary" onclick="closeModal()">ביטול</button>
+      <button class="btn btn-primary" onclick="saveConstraint()">שמור אילוץ</button>
+    </div>
+  </div>
+</div>
+
+<div id="toastEl" class="toast"></div>
+
+<script type="module">
+import { auth } from '../js/firebase-config.js';
+import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
+import {
+  getFirestore, doc, getDoc, collection,
+  getDocs, addDoc, deleteDoc, query, where, orderBy
+} from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+
+const db = getFirestore();
+let currentUser = null, allUsers = [];
+
+const HE_DAYS = ['ראשון','שני','שלישי','רביעי','חמישי','שישי','שבת'];
+
+onAuthStateChanged(auth, async (user) => {
+  if (!user) { window.location.href = '../index.html'; return; }
+  const snap = await getDoc(doc(db, 'users', user.uid));
+  if (!snap.exists()) { window.location.href = '../index.html'; return; }
+  currentUser = { uid: user.uid, ...snap.data() };
+
+  if (currentUser.role !== 'admin') {
+    document.getElementById('usersLink').style.display = 'none';
+  } else {
+    document.getElementById('adminFilter').style.display = '';
+    const uSnap = await getDocs(collection(db, 'users'));
+    const sel = document.getElementById('filterUser');
+    uSnap.forEach(d => {
+      allUsers.push({ uid: d.id, ...d.data() });
+      sel.innerHTML += `<option value="${d.id}">${d.data().name}</option>`;
+    });
+  }
+
+  loadConstraints();
+});
+
+window.loadConstraints = async function() {
+  const container = document.getElementById('constraintsList');
+  container.innerHTML = `<div class="empty-state"><div class="icon">⏳</div><p>טוען...</p></div>`;
+
+  let q;
+  if (currentUser.role === 'admin') {
+    const filterUid = document.getElementById('filterUser')?.value;
+    q = filterUid
+      ? query(collection(db, 'constraints'), where('userId', '==', filterUid))
+      : query(collection(db, 'constraints'));
+  } else {
+    q = query(collection(db, 'constraints'), where('userId', '==', currentUser.uid));
+  }
+
+  const snap = await getDocs(q);
+  let constraints = [];
+  snap.forEach(d => constraints.push({ id: d.id, ...d.data() }));
+
+  if (constraints.length === 0) {
+    container.innerHTML = `<div class="empty-state"><div class="icon">✅</div><p>אין אילוצים רשומים</p></div>`;
+    return;
+  }
+
+  const today = new Date().toISOString().split('T')[0];
+
+  container.innerHTML = constraints.map(c => {
+    const user = allUsers.find(u => u.uid === c.userId);
+    const userName = user ? user.name : '';
+    const isExpiringSoon = c.expiryDate && daysBetween(today, c.expiryDate) <= 7 && c.expiryDate >= today;
+    const isExpired = c.expiryDate && c.expiryDate < today;
+
+    let badge = c.type === 'once'
+      ? `<span class="badge badge-once">חד פעמי</span>`
+      : isExpiringSoon
+        ? `<span class="badge badge-expiring">פג בקרוב!</span>`
+        : `<span class="badge badge-permanent">קבוע</span>`;
+
+    let dateInfo = c.type === 'once'
+      ? `📅 ${c.date}`
+      : `📅 ${c.days?.map(d => HE_DAYS[d]).join(', ')} | עד ${c.expiryDate}`;
+
+    return `
+    <div class="constraint-card ${isExpired ? 'opacity:0.5' : ''}">
+      <div class="constraint-icon">🚫</div>
+      <div class="constraint-info">
+        ${currentUser.role === 'admin' && userName ? `<div style="font-size:12px;color:var(--accent);margin-bottom:2px">${userName}</div>` : ''}
+        <div class="constraint-title">${c.startTime} – ${c.endTime}</div>
+        <div class="constraint-meta">${dateInfo}</div>
+        ${c.reason ? `<div class="constraint-meta" style="margin-top:3px">💬 ${c.reason}</div>` : ''}
+        <div style="margin-top:6px">${badge} ${isExpired ? '<span class="badge" style="background:rgba(100,100,100,0.2);color:#888">פג תוקף</span>' : ''}</div>
+      </div>
+      <button onclick="deleteConstraint('${c.id}')" style="background:none;border:none;color:var(--text2);font-size:20px;cursor:pointer;padding:4px">🗑️</button>
+    </div>`;
+  }).join('');
+}
+
+function daysBetween(a, b) {
+  return Math.round((new Date(b) - new Date(a)) / 86400000);
+}
+
+window.openAddConstraint = function() {
+  document.getElementById('cDate').value = new Date().toISOString().split('T')[0];
+  document.getElementById('cExpiry').value = '';
+  document.getElementById('cStart').value = '';
+  document.getElementById('cEnd').value = '';
+  document.getElementById('cReason').value = '';
+  document.getElementById('cType').value = 'once';
+  toggleConstraintType();
+  document.getElementById('addModal').classList.add('open');
+}
+
+window.toggleConstraintType = function() {
+  const t = document.getElementById('cType').value;
+  document.getElementById('onceFields').style.display = t === 'once' ? '' : 'none';
+  document.getElementById('permanentFields').style.display = t === 'permanent' ? '' : 'none';
+}
+
+window.saveConstraint = async function() {
+  const type = document.getElementById('cType').value;
+  const start = document.getElementById('cStart').value;
+  const end = document.getElementById('cEnd').value;
+  const reason = document.getElementById('cReason').value.trim();
+
+  if (!start || !end) { showToast('נא לבחור שעות', 'error'); return; }
+
+  const data = {
+    userId: currentUser.uid,
+    type, startTime: start, endTime: end,
+    reason,
+    createdAt: new Date().toISOString()
+  };
+
+  if (type === 'once') {
+    const date = document.getElementById('cDate').value;
+    if (!date) { showToast('נא לבחור תאריך', 'error'); return; }
+    data.date = date;
+  } else {
+    const days = [...document.querySelectorAll('#dayCheckboxes input:checked')].map(c => parseInt(c.value));
+    const expiry = document.getElementById('cExpiry').value;
+    if (days.length === 0 || !expiry) { showToast('נא לבחור ימים ותאריך סיום', 'error'); return; }
+    data.days = days;
+    data.expiryDate = expiry;
+  }
+
+  await addDoc(collection(db, 'constraints'), data);
+  showToast('האילוץ נשמר ✅', 'success');
+  closeModal();
+  loadConstraints();
+}
+
+window.deleteConstraint = async function(id) {
+  if (!confirm('למחוק אילוץ זה?')) return;
+  await deleteDoc(doc(db, 'constraints', id));
+  showToast('האילוץ נמחק', 'success');
+  loadConstraints();
+}
+
+window.closeModal = () => document.getElementById('addModal').classList.remove('open');
+
+window.showToast = function(msg, type = 'success') {
+  const t = document.getElementById('toastEl');
+  t.textContent = msg; t.className = `toast ${type} show`;
+  setTimeout(() => t.classList.remove('show'), 3000);
+}
+</script>
+</body>
+</html>

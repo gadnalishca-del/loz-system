@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+  <title>ניהול משתמשים</title>
+  <link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+
+<div class="topnav">
+  <button onclick="history.back()" style="background:none;border:none;color:var(--text);font-size:22px;cursor:pointer">‹</button>
+  <div class="logo">👥 משתמשים</div>
+  <button class="btn btn-primary btn-sm" id="addUserBtn" onclick="openAddUser()">+ הוסף</button>
+</div>
+
+<div class="page">
+  <div id="usersList"></div>
+</div>
+
+<nav class="bottom-nav">
+  <a href="../dashboard.html"><span class="icon">🏠</span><span>בית</span></a>
+  <a href="schedule.html"><span class="icon">📅</span><span>לוז</span></a>
+  <a href="constraints.html"><span class="icon">🚫</span><span>אילוצים</span></a>
+  <a href="users.html" class="active"><span class="icon">👥</span><span>משתמשים</span></a>
+</nav>
+
+<!-- Add User Modal -->
+<div class="modal-overlay" id="addModal">
+  <div class="modal">
+    <div class="modal-handle"></div>
+    <div class="modal-title" id="modalTitle">➕ הוספת משתמש</div>
+
+    <div class="form-group">
+      <label>שם מלא</label>
+      <input type="text" id="uName" placeholder="שם פרטי ומשפחה">
+    </div>
+    <div class="form-group">
+      <label>כתובת מייל</label>
+      <input type="email" id="uEmail" placeholder="name@example.com">
+    </div>
+    <div class="form-group" id="passwordGroup">
+      <label>סיסמה ראשונית</label>
+      <input type="password" id="uPassword" placeholder="לפחות 6 תווים">
+    </div>
+    <div class="form-group">
+      <label>תפקיד במערכת</label>
+      <select id="uRole" onchange="toggleRoleFields()">
+        <option value="role">בעל תפקיד ביחידה</option>
+        <option value="admin">מנהל מערכת</option>
+        <option value="guest">אורח</option>
+      </select>
+    </div>
+    <div class="form-group" id="roleNameGroup">
+      <label>שם התפקיד</label>
+      <input type="text" id="uRoleName" placeholder="לדוגמה: מפקד יחידה, קצין ביטחון...">
+    </div>
+
+    <div style="background:rgba(79,110,247,0.08);border:1px solid rgba(79,110,247,0.2);border-radius:8px;padding:10px 12px;font-size:12px;color:var(--text2);margin-bottom:16px">
+      💡 לאחר יצירת המשתמש, שלח לו את המייל והסיסמה. הוא יוכל להתחבר ולשנות סיסמה בהגדרות.
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+      <button class="btn btn-secondary" onclick="closeModal()">ביטול</button>
+      <button class="btn btn-primary" id="saveUserBtn" onclick="saveUser()">שמור</button>
+    </div>
+  </div>
+</div>
+
+<!-- Edit email modal (for role change) -->
+<div class="modal-overlay" id="editModal">
+  <div class="modal">
+    <div class="modal-handle"></div>
+    <div class="modal-title">✏️ עדכון בעל תפקיד</div>
+    <input type="hidden" id="editUserId">
+
+    <div class="card" style="margin-bottom:16px;background:rgba(245,158,11,0.08);border-color:rgba(245,158,11,0.2)">
+      <div style="font-size:13px;color:var(--warning)">
+        כשמתחלף אדם בתפקיד — עדכן רק את המייל. שם התפקיד נשאר.
+      </div>
+    </div>
+
+    <div class="form-group">
+      <label>שם מלא</label>
+      <input type="text" id="editName">
+    </div>
+    <div class="form-group">
+      <label>מייל חדש</label>
+      <input type="email" id="editEmail">
+    </div>
+    <div class="form-group">
+      <label>שם התפקיד</label>
+      <input type="text" id="editRoleName">
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+      <button class="btn btn-secondary" onclick="closeEditModal()">ביטול</button>
+      <button class="btn btn-primary" onclick="saveEdit()">עדכן</button>
+    </div>
+  </div>
+</div>
+
+<div id="toastEl" class="toast"></div>
+
+<script type="module">
+import { auth } from '../js/firebase-config.js';
+import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
+import {
+  getFirestore, doc, getDoc, setDoc, updateDoc,
+  collection, getDocs, deleteDoc
+} from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+
+const db = getFirestore();
+let currentUser = null;
+
+onAuthStateChanged(auth, async (user) => {
+  if (!user) { window.location.href = '../index.html'; return; }
+  const snap = await getDoc(doc(db, 'users', user.uid));
+  if (!snap.exists()) { window.location.href = '../index.html'; return; }
+  currentUser = { uid: user.uid, ...snap.data() };
+
+  if (currentUser.role !== 'admin') {
+    window.location.href = '../dashboard.html'; return;
+  }
+  loadUsers();
+});
+
+async function loadUsers() {
+  const container = document.getElementById('usersList');
+  container.innerHTML = `<div class="empty-state"><div class="icon">⏳</div><p>טוען...</p></div>`;
+
+  const snap = await getDocs(collection(db, 'users'));
+  const users = [];
+  snap.forEach(d => users.push({ uid: d.id, ...d.data() }));
+
+  if (users.length === 0) {
+    container.innerHTML = `<div class="empty-state"><div class="icon">👤</div><p>אין משתמשים עדיין</p></div>`;
+    return;
+  }
+
+  const roleOrder = { admin: 0, role: 1, guest: 2 };
+  users.sort((a, b) => (roleOrder[a.role] || 2) - (roleOrder[b.role] || 2));
+
+  const roleLabels = { admin: { label: 'מנהל', cls: 'badge-admin' }, role: { label: 'בעל תפקיד', cls: 'badge-role' }, guest: { label: 'אורח', cls: 'badge-guest' } };
+
+  container.innerHTML = users.map(u => {
+    const r = roleLabels[u.role] || roleLabels.guest;
+    const initial = u.name ? u.name[0] : '?';
+    return `
+    <div class="user-item">
+      <div class="user-avatar">${initial}</div>
+      <div class="user-details">
+        <div class="user-name">${u.name}</div>
+        <div class="user-email">${u.email}</div>
+        ${u.roleName ? `<div style="font-size:12px;color:var(--accent);margin-top:2px">${u.roleName}</div>` : ''}
+        <div style="margin-top:5px"><span class="badge ${r.cls}">${r.label}</span></div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:6px">
+        ${u.role === 'role' ? `<button class="btn btn-secondary btn-sm" onclick="openEdit('${u.uid}','${escapeQ(u.name)}','${u.email}','${escapeQ(u.roleName||'')}')">✏️</button>` : ''}
+        ${u.uid !== currentUser.uid ? `<button class="btn btn-danger btn-sm" onclick="deleteUser('${u.uid}')">🗑️</button>` : ''}
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function escapeQ(s) { return s.replace(/'/g, "\\'"); }
+
+// Create user via Firebase REST API (so we don't log out current user)
+window.saveUser = async function() {
+  const name = document.getElementById('uName').value.trim();
+  const email = document.getElementById('uEmail').value.trim();
+  const password = document.getElementById('uPassword').value;
+  const role = document.getElementById('uRole').value;
+  const roleName = document.getElementById('uRoleName').value.trim();
+
+  if (!name || !email || !password) { showToast('נא למלא שם, מייל וסיסמה', 'error'); return; }
+  if (password.length < 6) { showToast('סיסמה חייבת להיות לפחות 6 תווים', 'error'); return; }
+
+  document.getElementById('saveUserBtn').disabled = true;
+
+  try {
+    // Use Firebase Auth REST API to create user without logging out current user
+    const apiKey = 'AIzaSyCtg6vAxDwnPsGmDClkI6Go9l-x_nr_qig';
+    const res = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${apiKey}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password, returnSecureToken: true })
+    });
+    const data = await res.json();
+    if (data.error) throw new Error(data.error.message);
+
+    const uid = data.localId;
+    await setDoc(doc(db, 'users', uid), {
+      name, email, role,
+      roleName: role === 'role' ? roleName : '',
+      createdAt: new Date().toISOString(),
+      createdBy: currentUser.uid
+    });
+
+    showToast(`המשתמש "${name}" נוצר בהצלחה ✅`, 'success');
+    closeModal();
+    loadUsers();
+  } catch (e) {
+    const msg = e.message.includes('EMAIL_EXISTS') ? 'מייל זה כבר רשום במערכת' : 'שגיאה ביצירת משתמש';
+    showToast(msg, 'error');
+  }
+  document.getElementById('saveUserBtn').disabled = false;
+}
+
+window.openEdit = function(uid, name, email, roleName) {
+  document.getElementById('editUserId').value = uid;
+  document.getElementById('editName').value = name;
+  document.getElementById('editEmail').value = email;
+  document.getElementById('editRoleName').value = roleName;
+  document.getElementById('editModal').classList.add('open');
+}
+
+window.saveEdit = async function() {
+  const uid = document.getElementById('editUserId').value;
+  const name = document.getElementById('editName').value.trim();
+  const email = document.getElementById('editEmail').value.trim();
+  const roleName = document.getElementById('editRoleName').value.trim();
+
+  if (!name || !email) { showToast('נא למלא שם ומייל', 'error'); return; }
+
+  await updateDoc(doc(db, 'users', uid), { name, email, roleName });
+  showToast('המשתמש עודכן ✅', 'success');
+  closeEditModal();
+  loadUsers();
+}
+
+window.deleteUser = async function(uid) {
+  if (!confirm('למחוק משתמש זה מהמערכת?')) return;
+  await deleteDoc(doc(db, 'users', uid));
+  showToast('המשתמש הוסר', 'success');
+  loadUsers();
+}
+
+window.openAddUser = function() {
+  document.getElementById('modalTitle').textContent = '➕ הוספת משתמש';
+  ['uName','uEmail','uPassword','uRoleName'].forEach(id => document.getElementById(id).value = '');
+  document.getElementById('uRole').value = 'role';
+  toggleRoleFields();
+  document.getElementById('addModal').classList.add('open');
+}
+
+window.toggleRoleFields = function() {
+  const role = document.getElementById('uRole').value;
+  document.getElementById('roleNameGroup').style.display = role === 'role' ? '' : 'none';
+}
+
+window.closeModal = () => document.getElementById('addModal').classList.remove('open');
+window.closeEditModal = () => document.getElementById('editModal').classList.remove('open');
+
+window.showToast = function(msg, type = 'success') {
+  const t = document.getElementById('toastEl');
+  t.textContent = msg; t.className = `toast ${type} show`;
+  setTimeout(() => t.classList.remove('show'), 3000);
+}
+</script>
+</body>
+</html>
